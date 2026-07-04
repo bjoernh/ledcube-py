@@ -1,0 +1,20 @@
+[build-system]
+requires = ["maturin>=1.7,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "ledcube"
+description = "Python SDK for LED Cube 2.0 — go from idea to pixels in minutes."
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Bjoern Hauffe" }]
+dynamic = ["version"]
+dependencies = ["numpy"]
+
+[tool.maturin]
+# Mixed layout: pure-Python package under python/, the compiled module bound in
+# as `ledcube._native` (ledcube-py-spec §3).
+python-source = "python"
+module-name = "ledcube._native"
+# One abi3 wheel covers CPython >= 3.11.
+features = ["pyo3/abi3-py311", "ledcube/extension-module"]

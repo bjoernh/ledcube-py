@@ -1,0 +1,29 @@
+[package]
+name = "ledcube"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Python SDK for LED Cube 2.0 — a PyO3 binding over the cubekit runtime."
+authors = ["Bjoern Hauffe"]
+
+[lib]
+name = "_native"
+# cdylib: the Python extension module maturin ships.
+# rlib:   so `cargo test` can build the crate's unit tests.
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# `extension-module` tells PyO3 not to link libpython (the interpreter provides
+# the symbols at import time). maturin turns it on for the wheel/deb build (see
+# pyproject `[tool.maturin] features`). It is OFF by default so `cargo test` /
+# `cargo build` link against the system libpython and run as ordinary binaries.
+extension-module = ["pyo3/extension-module"]
+
+[dependencies]
+pyo3 = { version = "0.23", features = ["abi3-py311"] }
+numpy = "0.23"
+# Keep the embedded-graphics major in lockstep with cubekit's (Rgb565 crosses the
+# crate boundary), and pin cubekit by rev like any Rust app (ledcube-py-spec §3).
+embedded-graphics = "0.8"
+anyhow = "1"
+cubekit = { git = "https://git.64b.de/LEDCube/cubekit", rev = "2ca1a50a3528763a5a08fd8e6bb5e791704004aa", default-features = false, features = ["fallback"] }
