@@ -5,23 +5,25 @@ PyO3 binding over the [cubekit](https://git.64b.de/LEDCube/cubekit) runtime:
 Rust owns the loop, backends, pacing and the present path; Python supplies
 callbacks and vectorized numpy frame composition.
 
-> **Status: M1 walking skeleton.** `App` + `@app.frame` + `f.pixels` on the
-> fallback (dev-window) backend. Params, input, IMU, text, 3D drawing and the
-> remote/local backends land in M2–M4. See
-> `docs/src/reference/ledcube-py-spec-v1.md` in the meta-repo.
+> **Status: M3 — the real cube.** `App` + params round-trip + the full v1 frame
+> surface (input, IMU, text, batched 3D drawing, toasts), `ctx` blob persistence
+> + `set_fps`, and the `topo` / `noise` / `Rng` / `FaceGrid` / `StepAccumulator`
+> re-exports, on the fallback **and** `remote` backends. The `local` backend +
+> packaging land in M4. See `docs/src/reference/ledcube-py-spec-v1.md` in the
+> meta-repo.
 
 ## Three backends, one `main.py`
 
 cubekit's backend selection comes along for free — the same `main.py` runs in
-all three places (only the fallback backend is wired in M1):
+all three places (`fallback` + `remote` are wired now; `local` in M4):
 
 | Where it runs | Backend | What you need |
 |---|---|---|
 | Laptop, no cube | `fallback` (winit window) | `pip install ledcube` |
-| Laptop, rendering on the real cube over LAN | `remote` *(M3)* | `CUBE_HOST=<cube> python main.py` |
+| Laptop, rendering on the real cube over LAN | `remote` | `CUBE_HOST=<admin-sock> CUBE_FRAME_HOST=<host:port> python main.py` |
 | On the Pi, supervised by `cubed` | `local` *(M4)* | the `.deb` |
 
-## Quickstart (M1, from a checkout)
+## Quickstart (from a checkout)
 
 ```sh
 python -m venv .venv && . .venv/bin/activate
@@ -49,20 +51,71 @@ if __name__ == "__main__":
     app.run()
 ```
 
-### The frame surface (M1)
+### The frame surface
 
 `@app.frame` receives one object `f`:
 
-| Member | Type |
+| Member | Type / behaviour |
 |---|---|
-| `f.pixels` | `np.ndarray`, `uint8`, shape `(64, 384, 3)` — a **zero-copy** view of the persistent RGB888 shadow buffer. It is the **same array object every frame** (write into it with `f.pixels[:] = …`); nothing clears it between frames, so decay/trail effects work by construction. |
-| `f.dt` / `f.dt_raw` | `float` seconds — clamped / unclamped inter-frame delta. |
-| `f.elapsed` | `float` seconds since `init`. |
-| `f.frame_index` | `int`, starts at 0. |
+| `f.pixels` | `np.ndarray`, `uint8`, shape `(64, 384, 3)` — a **zero-copy** view of the persistent RGB888 shadow buffer. The **same array object every frame** (`f.pixels[:] = …`); nothing clears it, so decay/trail effects work by construction. |
+| `f.face(name)` | A `(64, 64, 3)` numpy view of one face's region of the shadow buffer (`name` ∈ `"front" "right" "back" "left" "top" "bottom"` or a `ledcube.Face`). A plain **stride slice** — writes land directly in `f.pixels` (see *Face mapping* below). |
+| `f.put(face, x, y, color)` | Write one shadow pixel under a face position (out-of-range ignored). |
+| `f.clear(color=(0,0,0))` | Fill the whole shadow buffer. |
+| `f.text(face, s, xy=(x,y), color=(r,g,b), font="5x7", align="left")` | Queue mono text onto a face (`font` ∈ `4x6 5x7 6x10 10x20`, `align` ∈ `left center`). |
+| `f.splat3(points, color, radius=1.0)` / `f.set3(points, color)` / `f.line3(a, b, color)` | Batched 3D world-space drawing — `points` is an `(N, 3)` float32 ndarray (a scalar `(x,y,z)` tuple / `(3,)` array is accepted for a single). **One FFI call** per invocation. |
+| `f.toast(text, priority="normal")` | Enqueue a toast (`priority` ∈ `low normal high`). |
+| `f.input` / `f.joystick(n)` | Player-0 / seat-`n` joystick (below). |
+| `f.imu` | `.available: bool`, `.gravity: (3,) float32 ndarray`, `.up_face: str`, `.shake: float`. |
+| `f.params` | Frozen per-frame snapshot; attribute access, typed per the schema. |
+| `f.dt` / `f.dt_raw` / `f.elapsed` / `f.frame_index` | `float` seconds / `int`. |
+
+**Joystick** (string- or `ledcube.Button`-keyed; an unknown name **raises**):
+`pressed(b)`, `just_pressed(b)`, `just_released(b)`,
+`dpad() -> "up"|"down"|"left"|"right"|None`, `axis("left_x") -> float`,
+`.connected: bool`. Button names: `a b x y start select shoulder_l shoulder_r
+trigger_l trigger_r stick_l stick_r dpad_up dpad_down dpad_left dpad_right
+guide`. Axis names: `left_x left_y right_x right_y trigger_l trigger_r`.
 
 `@app.init(ctx) -> state`, `@app.on_pause`, `@app.on_resume`, `@app.on_stop`
 are recognized; `init`'s return value is threaded as the second argument to
-hooks whose arity accepts it. (`ctx`, params, input, IMU are M2/M3.)
+hooks whose arity accepts it.
+
+### `ctx` (init + lifecycle hooks)
+
+| Member | Behaviour |
+|---|---|
+| `ctx.params` | Read/write the live parameter store (setup-time; same path as `cubectl set`). |
+| `ctx.set_fps(fps)` | Retune the target frame rate (takes effect next frame). |
+| `ctx.load_blob(name) -> bytes \| None` | Read a per-app persisted blob (`None` if absent). |
+| `ctx.save_blob(name, data)` | Atomically persist a per-app blob (high scores, save-RAM). |
+
+### Module re-exports
+
+- `ledcube.topo` — `Face`, `FacePos`, `to_world(pos)`, `to_strip(pos)`,
+  `step(pos, dir)` (surface-walking; crosses face edges, rotates heading).
+- `ledcube.noise` — `value3(points)`, `fbm(points, octaves=, lacunarity=,
+  gain=)`, **vectorized** over an `(N, 3)` ndarray (one FFI call; a single point
+  returns a float).
+- `ledcube.Rng` — SplitMix64: `next_u32/next_u64/range(n)/chance(p)/jitter()`.
+- `ledcube.FaceGrid` — a `(6, 64, 64)` numpy-backed grid keyed by `(face, x, y)`.
+- `ledcube.StepAccumulator` — fixed-step pacing: `drain(dt) -> int` step count.
+
+### Layering (how the layers compose)
+
+The RGB888 shadow buffer — `f.pixels`, `f.face(name)`, `f.put`, `f.clear` — is
+the **base**. The Rust-side ops issued during the callback (`f.text`,
+`f.splat3`, `f.line3`, `f.set3`) are **queued** and rendered onto the `Rgb565`
+strip **after** the shadow→Rgb565 conversion, in call order — so they land *on
+top* of whatever you composed in `f.pixels`. Toasts composite last, through
+cubekit's own queue. A frame that fills `f.pixels` blue and calls `f.text`
+shows the text over the fill, deterministically.
+
+### Face mapping
+
+The strip stores each face **upright** with no per-face rotation
+(`topo::to_strip` is a pure translation), so `f.face(name)` is a plain numpy
+stride slice `f.pixels[:, band*64:(band+1)*64, :]` — no rot90/flip, no
+copy-on-read. Writes through the view land directly in the shadow buffer.
 
 ## The numpy contract — read this
 
@@ -94,9 +147,15 @@ These are wired into the present path for automated tests and debugging:
 
 ```sh
 cargo test                         # Rust unit tests (buffer conversion, crc32)
+cargo clippy                       # lints (kept clean)
 maturin develop --release          # build the extension into the active venv
-pytest                             # Python API tests + the xvfb e2e run
+pytest                             # Python API + M3 surface tests + xvfb runs
 ```
+
+Two flagship examples ship as faithful ports of real apps:
+`examples/bsod.py` (the Win98 blue screen on all six faces) and
+`examples/snake.py` (surface-walking snake steered with the d-pad). Run either
+with `python examples/<name>.py` (a dev window opens).
 
 `cargo test` links the system libpython (the `extension-module` feature is off
 by default); the wheel/deb build turns it on via `pyproject`'s

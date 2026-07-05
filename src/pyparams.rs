@@ -9,11 +9,11 @@
 //! across the FFI boundary.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use pyo3::exceptions::{PyAttributeError, PyKeyError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyString};
+use pyo3::types::{PyBool, PyBytes, PyString};
 use pyo3::IntoPyObject;
 
 use cubekit::__private::cube_proto::ParamValue;
@@ -227,28 +227,57 @@ impl PyParamStore {
 }
 
 /// The `ctx` object passed to `init` and the lifecycle hooks (§4.3). v1 surface:
-/// `ctx.params` (the store handle above). The async `Ctx` surface is unbound in
-/// v1 (§4.3, §9).
+/// `ctx.params` (the store handle above), `ctx.set_fps`, and the blob-persistence
+/// pair `ctx.load_blob` / `ctx.save_blob` (§4.3, §7.2#15). The async `Ctx` surface
+/// is unbound in v1 (§4.3, §9).
 #[pyclass(name = "Ctx")]
 pub struct PyCtx {
     #[pyo3(get)]
     params: Py<PyParamStore>,
+    /// The app name — the persistence key for `load_blob`/`save_blob`.
+    name: String,
+    /// A pending fps set via `ctx.set_fps`, applied to the live cubekit `Ctx` by
+    /// [`crate::pyapp`] right after `init` and the lifecycle hooks return (the
+    /// Rust `Ctx` is owned by the loop, not reachable from a Python callback).
+    fps: Arc<Mutex<Option<f32>>>,
 }
 
 impl PyCtx {
     /// Build a `ctx` bound to `store`, with `specs` supplying the per-key kinds
-    /// that `ctx.params.set` coerces against.
+    /// that `ctx.params.set` coerces against, `name` the persistence key, and
+    /// `fps` the shared cell [`crate::pyapp`] drains to honour `ctx.set_fps`.
     pub fn build(
         py: Python<'_>,
         store: Arc<ParamStore<DynParams>>,
         specs: &[ParamSpec],
+        name: String,
+        fps: Arc<Mutex<Option<f32>>>,
     ) -> PyResult<Py<PyCtx>> {
         let kinds = specs
             .iter()
             .map(|s| (s.key.clone(), s.kind.clone()))
             .collect();
         let store_obj = Py::new(py, PyParamStore { store, kinds })?;
-        Py::new(py, PyCtx { params: store_obj })
+        Py::new(py, PyCtx { params: store_obj, name, fps })
+    }
+}
+
+#[pymethods]
+impl PyCtx {
+    /// Set the target frame rate (§4.3). Takes effect from the next frame.
+    fn set_fps(&self, fps: f32) {
+        *self.fps.lock().expect("fps cell poisoned") = Some(fps);
+    }
+
+    /// Load a named blob persisted for this app, or `None` if absent (§7.2#15).
+    fn load_blob<'py>(&self, py: Python<'py>, name: &str) -> Option<Bound<'py, PyBytes>> {
+        cubekit::persistence::load_blob(&self.name, name).map(|b| PyBytes::new(py, &b))
+    }
+
+    /// Atomically persist `data` as the named blob for this app (§7.2#15).
+    fn save_blob(&self, name: &str, data: &[u8]) -> PyResult<()> {
+        cubekit::persistence::save_atomic(&self.name, name, data)
+            .map_err(|e| PyValueError::new_err(format!("save_blob({name:?}) failed: {e}")))
     }
 }
 

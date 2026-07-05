@@ -364,6 +364,7 @@ source = "git+https://git.64b.de/LEDCube/cubekit?rev=2ca1a50a3528763a5a08fd8e6bb
 dependencies = [
  "anyhow",
  "arc-swap",
+ "base64",
  "chrono",
  "cube-config",
  "cube-presets",
@@ -375,6 +376,7 @@ dependencies = [
  "gilrs",
  "glam",
  "indexmap",
+ "nix 0.29.0",
  "semver",
  "serde",
  "serde_json",
@@ -825,6 +827,7 @@ dependencies = [
  "anyhow",
  "cubekit",
  "embedded-graphics",
+ "glam",
  "numpy",
  "pyo3",
 ]
@@ -997,6 +1000,7 @@ dependencies = [
  "cfg-if",
  "cfg_aliases",
  "libc",
+ "memoffset",
 ]
 
 [[package]]

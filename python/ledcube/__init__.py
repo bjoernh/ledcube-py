@@ -12,17 +12,68 @@ over the Pi frame budget — see the README's numpy contract.
 
 from __future__ import annotations
 
+import enum
 import inspect
 import warnings
 from typing import Any, Callable, Optional
 
 from . import _native
+from . import noise, topo
+from .topo import Face, FacePos
+from .facegrid import FaceGrid
 
-# Re-export the native per-frame type so ``isinstance(f, ledcube.Frame)`` works
-# and the docs can point at it.
+# Re-export the native types so ``isinstance(f, ledcube.Frame)`` works and the
+# docs / apps can name them directly.
 Frame = _native.Frame
+Joystick = _native.Joystick
+Imu = _native.Imu
+Rng = _native.Rng
+StepAccumulator = _native.StepAccumulator
 
-__all__ = ["App", "Frame", "Params", "param"]
+
+class Button(str, enum.Enum):
+    """The canonical controller buttons (ledcube-py-spec §4.2).
+
+    A ``str`` subclass, so ``f.input.pressed(ledcube.Button.A)`` and
+    ``f.input.pressed("a")`` are interchangeable — the enum's value *is* the
+    lowercase string the binding maps onto cubekit's ``Button``.
+    """
+
+    A = "a"
+    B = "b"
+    X = "x"
+    Y = "y"
+    START = "start"
+    SELECT = "select"
+    SHOULDER_L = "shoulder_l"
+    SHOULDER_R = "shoulder_r"
+    TRIGGER_L = "trigger_l"
+    TRIGGER_R = "trigger_r"
+    STICK_L = "stick_l"
+    STICK_R = "stick_r"
+    DPAD_UP = "dpad_up"
+    DPAD_DOWN = "dpad_down"
+    DPAD_LEFT = "dpad_left"
+    DPAD_RIGHT = "dpad_right"
+    GUIDE = "guide"
+
+
+__all__ = [
+    "App",
+    "Frame",
+    "Params",
+    "param",
+    "Button",
+    "Face",
+    "FacePos",
+    "FaceGrid",
+    "Joystick",
+    "Imu",
+    "Rng",
+    "StepAccumulator",
+    "noise",
+    "topo",
+]
 
 
 def _count_positional(fn: Callable[..., Any]) -> int:
@@ -316,12 +367,13 @@ class App:
         self.category = category
         self.fps = float(fps)
 
-        # M2 wires the params round-trip (§4.4). `requires`/catalog metadata are
-        # still accepted-and-ignored until M3 (§9).
+        # `requires`/catalog metadata feed the emitted `manifest.toml`, which
+        # lands with packaging (M4, §8.2); they are accepted-and-ignored at
+        # runtime until then.
         if requires is not None or catalog:
             warnings.warn(
-                "ledcube M2: requires/catalog metadata are not wired yet — they "
-                "are ignored until M3.",
+                "ledcube: requires/catalog metadata are not wired into the "
+                "manifest yet — they are ignored until packaging (M4).",
                 stacklevel=2,
             )
 

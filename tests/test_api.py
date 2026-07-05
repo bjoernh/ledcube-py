@@ -79,11 +79,11 @@ def test_bad_category_rejected():
 
 
 def test_requires_kwarg_warns_not_implemented():
-    # requires/catalog are still deferred (M3); params are wired in M2.
+    # requires/catalog feed the emitted manifest, deferred to packaging (M4).
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         ledcube.App(name="t", requires=object())
-    assert any("M2" in str(w.message) for w in caught)
+    assert any("M4" in str(w.message) for w in caught)
 
 
 def test_params_kwarg_does_not_warn():

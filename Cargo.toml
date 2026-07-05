@@ -22,8 +22,13 @@ extension-module = ["pyo3/extension-module"]
 [dependencies]
 pyo3 = { version = "0.23", features = ["abi3-py311"] }
 numpy = "0.23"
-# Keep the embedded-graphics major in lockstep with cubekit's (Rgb565 crosses the
-# crate boundary), and pin cubekit by rev like any Rust app (ledcube-py-spec §3).
+# Keep the embedded-graphics + glam majors in lockstep with cubekit's (Rgb565 and
+# glam::Vec3 cross the crate boundary), and pin cubekit by rev like any Rust app
+# (ledcube-py-spec §3).
 embedded-graphics = "0.8"
+glam = "0.30"
 anyhow = "1"
-cubekit = { git = "https://git.64b.de/LEDCube/cubekit", rev = "2ca1a50a3528763a5a08fd8e6bb5e791704004aa", default-features = false, features = ["fallback"] }
+# `fallback` (dev window) + `remote` (M3: CUBE_HOST/CUBE_FRAME_HOST render on a
+# real cube over LAN, ledcube-py-spec §1). `local` is added only in the aarch64
+# deb build (§8.1), so it is deliberately absent here.
+cubekit = { git = "https://git.64b.de/LEDCube/cubekit", rev = "2ca1a50a3528763a5a08fd8e6bb5e791704004aa", default-features = false, features = ["fallback", "remote"] }
