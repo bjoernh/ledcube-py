@@ -53,8 +53,8 @@ def frame(f):
     p = f.params
     bg, bar, fg = _dim(BLUE, p.brightness), _dim(GREY, p.brightness), _dim(WHITE, p.brightness)
     blink_on = int(f.elapsed * p.blink_hz) % 2 == 0
-    secs = p.uptime_secs
-    uptime = f"Up {secs // 3600}:{secs % 3600 // 60:02d}:{secs % 60:02d}"
+
+
     bar_w = len(HEADER) * 4 + 6           # FONT_4X6 advance is 4px
     bar_x = (FACE - bar_w) // 2
     cursor = "to reboot _" if blink_on else "to reboot"
@@ -66,7 +66,6 @@ def frame(f):
         f.text(name, HEADER, xy=(0, 7), color=bg, font="4x6", align="center")
         for i, line in enumerate(PANIC):
             f.text(name, line, xy=(1, 18 + i * 6), color=fg, font="4x6")
-        f.text(name, uptime, xy=(1, 44), color=fg, font="4x6")
         f.text(name, "Press any key", xy=(1, FACE - 13), color=fg, font="4x6")
         f.text(name, cursor, xy=(1, FACE - 7), color=fg, font="4x6")
 
