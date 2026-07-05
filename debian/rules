@@ -1,0 +1,71 @@
+#!/usr/bin/make -f
+# Package python3-ledcube — the PyO3 abi3 extension + pure-Python package + CLI
+# (ledcube-py-spec §8.1). maturin cross-builds one abi3 wheel; we unpack it into
+# dist-packages. The on-cube deb carries cubekit's `local` backend only, so the
+# cross-build needs no arm64 sysroot (no winit/X11), exactly like the Rust apps.
+
+include /usr/share/dpkg/architecture.mk
+
+PKG := python3-ledcube
+DESTDIR := debian/$(PKG)
+SITEDIR := $(DESTDIR)/usr/lib/python3/dist-packages
+
+# Debian host arch → Rust target triple.
+ifeq ($(DEB_HOST_ARCH),arm64)
+RUST_TARGET := aarch64-unknown-linux-gnu
+else ifeq ($(DEB_HOST_ARCH),amd64)
+RUST_TARGET := x86_64-unknown-linux-gnu
+else
+$(error unsupported build arch $(DEB_HOST_ARCH) — add its Rust target triple)
+endif
+
+# Keep cargo state inside the build tree unless the container already points
+# CARGO_HOME at its persistent cache mount (build.sh does).
+export CARGO_HOME ?= $(CURDIR)/debian/cargo
+# The aarch64 cross linker (the cube-system build image provides this toolchain).
+export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER ?= aarch64-linux-gnu-gcc
+# abi3-py311: the extension needs no target libpython, so cross works from the
+# known minimum ABI version — no foreign interpreter probe.
+export PYO3_CROSS_PYTHON_VERSION := 3.11
+
+# on-cube = cubekit `local` backend only; extension-module = don't link libpython.
+MATURIN_FEATURES := --no-default-features --features extension-module,on-cube
+
+%:
+	dh $@
+
+override_dh_auto_build:
+	# Drop any dev-built extension carried in from the source tree so maturin
+	# packs the freshly cross-compiled one, never a stale host .so.
+	rm -f python/ledcube/_native*.so
+	rustup target add $(RUST_TARGET) 2>/dev/null || true
+	maturin build --release --strip --target $(RUST_TARGET) $(MATURIN_FEATURES) \
+	    --out debian/wheels
+
+override_dh_auto_install:
+	install -d $(SITEDIR)
+	# The abi3 wheel is a zip of `ledcube/` (the pure-Python package + the
+	# _native.abi3.so) plus a dist-info; unpack the package and drop the metadata.
+	set -e; \
+	wheel=$$(ls debian/wheels/ledcube-*.whl | head -n1); \
+	echo "unpacking $$wheel"; \
+	python3 -m zipfile -e "$$wheel" $(SITEDIR); \
+	rm -rf $(SITEDIR)/ledcube-*.dist-info
+
+override_dh_auto_test:
+	@echo "ledcube-py tests run in the repo (pytest), not at package-build time"
+
+override_dh_strip:
+	# maturin --strip already stripped the .so with rustc (cross-safe); the host
+	# strip cannot read an arm64 object, so skip debhelper's pass.
+	@echo "skip dh_strip (maturin --strip handled the extension)"
+
+override_dh_shlibdeps:
+	# The extension links only base-system libs (libc/libm/libgcc_s), already on
+	# the cube; runtime deps are declared explicitly in control. Resolving arm64
+	# shlibs needs an arm64 sysroot a plain cross host lacks.
+	dh_shlibdeps || true
+
+override_dh_auto_clean:
+	rm -rf debian/wheels debian/cargo target
+	cargo clean 2>/dev/null || true

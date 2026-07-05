@@ -1,0 +1,26 @@
+Source: ledcube
+Section: python
+Priority: optional
+Maintainer: Björn Hauffe <oss@64b.de>
+Build-Depends:
+ debhelper-compat (= 13),
+ cargo,
+ rustc,
+ maturin,
+ python3,
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: python3-ledcube
+Architecture: any
+Depends:
+ ${misc:Depends},
+ python3 (>= 3.11),
+ python3-numpy,
+Description: Python SDK for the LED Cube 2.0
+ ledcube is the Python SDK for Cube 2.0: it wraps the cubekit runtime as a PyO3
+ extension so a developer can go from idea to pixels in minutes. Apps supply
+ callbacks and vectorized (numpy) frame composition; all per-pixel and
+ per-protocol work stays in Rust. This package ships the on-cube (local backend)
+ extension into dist-packages plus the `python -m ledcube` authoring CLI (new /
+ emit / package).

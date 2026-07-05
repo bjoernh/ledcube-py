@@ -1,0 +1,10 @@
+ledcube (0.1.0) trixie; urgency=medium
+
+  * Initial packaging of ledcube-py, the Python SDK for LED Cube 2.0 (M4,
+    ledcube-py-spec §8.1). Cross-builds the PyO3 abi3 extension with maturin and
+    ships it into /usr/lib/python3/dist-packages/ledcube/ alongside the pure-Python
+    package and the `python -m ledcube` CLI. The on-cube deb carries cubekit's
+    `local` backend only (no winit/X11 to cross-compile); dev installs
+    (`pip install ledcube`) keep the fallback window + remote transport.
+
+ -- Björn Hauffe <oss@64b.de>  Sun, 05 Jul 2026 00:00:00 +0000

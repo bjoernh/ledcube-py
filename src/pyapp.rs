@@ -21,7 +21,6 @@ use pyo3::types::PyTuple;
 use embedded_graphics::geometry::Point;
 use numpy::{PyArray3, PyArrayMethods};
 
-use cubekit::app::Category;
 use cubekit::params::{DynParams, ParamSpec};
 use cubekit::render::text;
 use cubekit::{run_with_backend_seeded, App, AppInfo, Ctx, Frame};
@@ -37,12 +36,12 @@ use crate::pyparams::{PyCtx, PyFrameParams};
 type Hook = (Py<PyAny>, u8);
 
 /// The registration handed from `_run` to `PyApp::init` via [`PENDING`].
+///
+/// Only the fields the loop needs at `init` time live here; the manifest-shaped
+/// metadata (display_name/version/category/fps/requires/catalog) is read straight
+/// off the Python `App` into [`AppInfo`] by [`crate::emit::build_appinfo`].
 struct Pending {
     name: String,
-    display_name: String,
-    version: String,
-    category: Category,
-    fps: f32,
     /// The runtime-declared parameter specs (§4.4).
     specs: Vec<ParamSpec>,
     init: Option<Hook>,
@@ -409,16 +408,6 @@ fn run(py: Python<'_>, app: &Bound<'_, PyAny>) -> PyResult<()> {
     }
 
     let name: String = app.getattr("name")?.extract()?;
-    let display_name: String = app.getattr("display_name")?.extract()?;
-    let version: String = app.getattr("version")?.extract()?;
-    let category_s: String = app.getattr("category")?.extract()?;
-    let fps: f32 = app.getattr("fps")?.extract()?;
-
-    let category = match category_s.as_str() {
-        "game" => Category::Game,
-        "info" => Category::Info,
-        _ => Category::Animation,
-    };
 
     let frame = read_hook(app, "_frame")?
         .ok_or_else(|| PyValueError::new_err("ledcube: an @app.frame hook is required"))?;
@@ -432,10 +421,6 @@ fn run(py: Python<'_>, app: &Bound<'_, PyAny>) -> PyResult<()> {
 
     let pending = Pending {
         name,
-        display_name,
-        version,
-        category,
-        fps,
         specs,
         init: read_hook(app, "_init")?,
         frame,
@@ -444,16 +429,11 @@ fn run(py: Python<'_>, app: &Bound<'_, PyAny>) -> PyResult<()> {
         on_stop: read_hook(app, "_on_stop")?,
     };
 
-    // Build the AppInfo. Its &'static str fields are satisfied by a
-    // once-per-process leak — accepted for a process that runs exactly one app.
-    let info = AppInfo {
-        name: Box::leak(pending.name.clone().into_boxed_str()),
-        display_name: Box::leak(pending.display_name.clone().into_boxed_str()),
-        version: Box::leak(pending.version.clone().into_boxed_str()),
-        category: pending.category,
-        fps: pending.fps,
-        ..AppInfo::defaults()
-    };
+    // Build the AppInfo from the same marshal the emit path uses, so the running
+    // app declares exactly the requires/catalog metadata its manifest ships
+    // (ledcube-py-spec §8.2). Its &'static fields are once-per-process leaks —
+    // accepted for a process that runs exactly one app.
+    let info = crate::emit::build_appinfo(app)?;
 
     *PENDING.lock().expect("PENDING poisoned") = Some(pending);
 
@@ -482,24 +462,53 @@ fn run_selected_backend(info: AppInfo, seed: DynParams) -> Result<(), String> {
     )
     .map_err(|e| format!("ledcube: backend selection: {e}"))?;
 
+    // Each arm is gated by the ledcube feature that pulled the cubekit transport
+    // in (ledcube-py-spec §8.1): the dev wheel carries `fallback` + `remote`; the
+    // aarch64 deb carries `local` only. A backend the build omitted is a clear
+    // runtime error, never a link error.
     match kind {
         BackendKind::Fallback => {
-            let backend = cubekit::backend::fallback::FallbackBackend::new(info.display_name)
-                .map_err(|e| format!("ledcube: cannot open the fallback window: {e}"))?;
-            run_with_backend_seeded::<PyApp, _>(info, backend, seed)
-                .map_err(|e| format!("ledcube: {e}"))
+            #[cfg(feature = "fallback")]
+            {
+                let backend = cubekit::backend::fallback::FallbackBackend::new(info.display_name)
+                    .map_err(|e| format!("ledcube: cannot open the fallback window: {e}"))?;
+                run_with_backend_seeded::<PyApp, _>(info, backend, seed)
+                    .map_err(|e| format!("ledcube: {e}"))
+            }
+            #[cfg(not(feature = "fallback"))]
+            Err("ledcube: the 'fallback' dev window is not compiled into this build \
+                 (this is the on-cube python3-ledcube deb — run under cubed, or use a \
+                 dev install to get the window)"
+                .to_owned())
         }
         BackendKind::Remote => {
-            let backend = cubekit::backend::remote::RemoteBackend::new(info.name)
-                .map_err(|e| format!("ledcube: cannot connect the remote backend: {e}"))?;
-            run_with_backend_seeded::<PyApp, _>(info, backend, seed)
-                .map_err(|e| format!("ledcube: {e}"))
+            #[cfg(feature = "remote")]
+            {
+                let backend = cubekit::backend::remote::RemoteBackend::new(info.name)
+                    .map_err(|e| format!("ledcube: cannot connect the remote backend: {e}"))?;
+                run_with_backend_seeded::<PyApp, _>(info, backend, seed)
+                    .map_err(|e| format!("ledcube: {e}"))
+            }
+            #[cfg(not(feature = "remote"))]
+            Err("ledcube: the 'remote' backend is not compiled into this build \
+                 (this is the on-cube python3-ledcube deb)"
+                .to_owned())
         }
-        BackendKind::Local => Err(
-            "ledcube: the 'local' backend (on-cube, under cubed) is not compiled into this \
-             build — install the python3-ledcube deb on the Pi (ledcube-py-spec §8.1)"
-                .to_owned(),
-        ),
+        BackendKind::Local => {
+            #[cfg(feature = "local")]
+            {
+                let backend = cubekit::backend::local::LocalBackend::new(info.name)
+                    .map_err(|e| format!("ledcube: cannot open the local backend: {e}"))?;
+                run_with_backend_seeded::<PyApp, _>(info, backend, seed)
+                    .map_err(|e| format!("ledcube: {e}"))
+            }
+            #[cfg(not(feature = "local"))]
+            Err(
+                "ledcube: the 'local' backend (on-cube, under cubed) is not compiled into this \
+                 build — install the python3-ledcube deb on the Pi (ledcube-py-spec §8.1)"
+                    .to_owned(),
+            )
+        }
     }
 }
 

@@ -12,12 +12,26 @@ name = "_native"
 # rlib:   so `cargo test` can build the crate's unit tests.
 crate-type = ["cdylib", "rlib"]
 
+# Backend features mirror cubekit's so the binding can cfg-gate the transports it
+# actually compiled in (ledcube-py-spec §8.1): dev laptops get `fallback` (winit
+# window) + `remote` (render on a real cube over LAN); the aarch64 deb build swaps
+# those for `on-cube` (`local`, under cubed) — dropping winit/X11 keeps the cross
+# build self-contained (no arm64 sysroot), exactly as the Rust apps' packaging does.
 [features]
+default = ["dev"]
 # `extension-module` tells PyO3 not to link libpython (the interpreter provides
 # the symbols at import time). maturin turns it on for the wheel/deb build (see
 # pyproject `[tool.maturin] features`). It is OFF by default so `cargo test` /
 # `cargo build` link against the system libpython and run as ordinary binaries.
 extension-module = ["pyo3/extension-module"]
+# Dev backends (the default): the desktop window + the LAN remote transport.
+dev = ["fallback", "remote"]
+fallback = ["cubekit/fallback"]
+remote = ["cubekit/remote"]
+local = ["cubekit/local"]
+# The aarch64 deb build selects exactly this (see debian/rules): local-only, no
+# winit/X11 native deps to cross-compile.
+on-cube = ["local"]
 
 [dependencies]
 pyo3 = { version = "0.23", features = ["abi3-py311"] }
@@ -31,4 +45,4 @@ anyhow = "1"
 # `fallback` (dev window) + `remote` (M3: CUBE_HOST/CUBE_FRAME_HOST render on a
 # real cube over LAN, ledcube-py-spec §1). `local` is added only in the aarch64
 # deb build (§8.1), so it is deliberately absent here.
-cubekit = { git = "https://git.64b.de/LEDCube/cubekit", rev = "2ca1a50a3528763a5a08fd8e6bb5e791704004aa", default-features = false, features = ["fallback", "remote"] }
+cubekit = { git = "https://git.64b.de/LEDCube/cubekit", rev = "2ca1a50a3528763a5a08fd8e6bb5e791704004aa", default-features = false }

@@ -5,6 +5,7 @@
 
 mod buffer;
 mod convert;
+mod emit;
 mod frame;
 mod helpers;
 mod imuview;
@@ -19,5 +20,6 @@ use pyo3::prelude::*;
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     pyparams::register(m)?;
     pyapp::register(m)?;
+    emit::register(m)?;
     helpers::register(m)
 }

@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import enum
 import inspect
-import warnings
 from typing import Any, Callable, Optional
 
 from . import _native
@@ -63,6 +62,7 @@ __all__ = [
     "Frame",
     "Params",
     "param",
+    "Requires",
     "Button",
     "Face",
     "FacePos",
@@ -74,6 +74,44 @@ __all__ = [
     "noise",
     "topo",
 ]
+
+
+# ── Requires ──────────────────────────────────────────────────────────────────
+
+
+class Requires:
+    """The capability requirements an app declares (manifest ``[requires]``,
+    ledcube-py-spec §4.1).
+
+    ``sensors`` and ``inputs`` are lists of lowercase tokens
+    (``sensors=["imu"]``, ``inputs=["joystick"]``); ``network`` requests outbound
+    network access. They feed the emitted ``manifest.toml`` (``python -m ledcube
+    emit``) so ``cubed`` grants the app exactly what it asks for.
+    """
+
+    _INPUTS = ("joystick",)
+    _SENSORS = ("imu",)
+
+    def __init__(
+        self,
+        *,
+        inputs: Optional[list] = None,
+        sensors: Optional[list] = None,
+        network: bool = False,
+    ) -> None:
+        self.inputs = [self._token("input", i, self._INPUTS) for i in (inputs or [])]
+        self.sensors = [self._token("sensor", s, self._SENSORS) for s in (sensors or [])]
+        self.network = bool(network)
+
+    @staticmethod
+    def _token(what: str, value: Any, allowed: tuple) -> str:
+        if not isinstance(value, str):
+            raise TypeError(f"Requires {what} must be a string, not {value!r}")
+        if value not in allowed:
+            raise ValueError(
+                f"Requires: unknown {what} {value!r} (supported: {', '.join(allowed)})"
+            )
+        return value
 
 
 def _count_positional(fn: Callable[..., Any]) -> int:
@@ -367,15 +405,34 @@ class App:
         self.category = category
         self.fps = float(fps)
 
-        # `requires`/catalog metadata feed the emitted `manifest.toml`, which
-        # lands with packaging (M4, §8.2); they are accepted-and-ignored at
-        # runtime until then.
-        if requires is not None or catalog:
-            warnings.warn(
-                "ledcube: requires/catalog metadata are not wired into the "
-                "manifest yet — they are ignored until packaging (M4).",
-                stacklevel=2,
+        # ── requires + catalog metadata (§4.1, §8.2) ──────────────────────────
+        # Normalized into flat attributes the native emit/run marshal reads
+        # (`_requires_*`, `_accent`, …), so `python -m ledcube emit` produces the
+        # same manifest cubed would expect from a Rust app.
+        if requires is None:
+            requires = Requires()
+        elif not isinstance(requires, Requires):
+            raise TypeError(
+                "requires= must be a ledcube.Requires (see ledcube-py-spec §4.1), "
+                "not " + repr(requires)
             )
+        self.requires = requires
+        self._requires_inputs = list(requires.inputs)
+        self._requires_sensors = list(requires.sensors)
+        self._requires_network = requires.network
+
+        known = {"accent", "description", "preview", "players", "idle_blank"}
+        unknown = set(catalog) - known
+        if unknown:
+            raise TypeError(
+                "App() got unexpected catalog metadata "
+                f"{sorted(unknown)!r}; supported: {sorted(known)!r}"
+            )
+        self._accent = self._opt_str("accent", catalog.get("accent"))
+        self._description = self._opt_str("description", catalog.get("description"))
+        self._preview = self._opt_str("preview", catalog.get("preview"))
+        self._players = self._players_tuple(catalog.get("players"))
+        self._idle_blank = bool(catalog.get("idle_blank", False))
 
         self.params_cls = None
         self._schema_version = 0
@@ -400,6 +457,46 @@ class App:
         self._on_resume_nargs = 0
         self._on_stop: Optional[Callable[..., Any]] = None
         self._on_stop_nargs = 0
+
+    # ── metadata normalization ───────────────────────────────────────────────
+
+    @staticmethod
+    def _opt_str(what: str, value: Any) -> Optional[str]:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise TypeError(f"App() {what}= must be a string, not {value!r}")
+        return value
+
+    @staticmethod
+    def _players_tuple(value: Any) -> Optional[tuple]:
+        if value is None:
+            return None
+        if (
+            not isinstance(value, (tuple, list))
+            or len(value) != 2
+            or any(isinstance(n, bool) or not isinstance(n, int) for n in value)
+        ):
+            raise TypeError(
+                "App() players= must be a (min, max) pair of ints, "
+                f"not {value!r}"
+            )
+        lo, hi = int(value[0]), int(value[1])
+        if lo < 1 or lo > hi:
+            raise ValueError(
+                f"App() players=({lo}, {hi}) must satisfy 1 <= min <= max"
+            )
+        return (lo, hi)
+
+    # ── metadata emission (§8.2) ─────────────────────────────────────────────
+
+    def emit_manifest(self) -> str:
+        """Render this app's ``manifest.toml`` via cubekit's emitter (§8.2)."""
+        return _native._emit_manifest(self)
+
+    def emit_schema(self) -> str:
+        """Render this app's ``schema.toml`` via cubekit's emitter (§8.2)."""
+        return _native._emit_schema(self)
 
     # ── hook registration ────────────────────────────────────────────────────
 

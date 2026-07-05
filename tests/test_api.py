@@ -78,12 +78,39 @@ def test_bad_category_rejected():
         ledcube.App(name="t", category="nonsense")
 
 
-def test_requires_kwarg_warns_not_implemented():
-    # requires/catalog feed the emitted manifest, deferred to packaging (M4).
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
+def test_requires_and_catalog_normalized(recwarn):
+    # requires/catalog feed the emitted manifest (M4, §8.2) — accepted, no warning.
+    app = ledcube.App(
+        name="t",
+        category="game",
+        requires=ledcube.Requires(inputs=["joystick"], sensors=["imu"], network=True),
+        players=(1, 4),
+        accent="cyan",
+        description="hi",
+        idle_blank=True,
+    )
+    assert app._requires_inputs == ["joystick"]
+    assert app._requires_sensors == ["imu"]
+    assert app._requires_network is True
+    assert app._players == (1, 4)
+    assert app._accent == "cyan"
+    assert app._idle_blank is True
+    assert not recwarn.list
+
+
+def test_requires_kwarg_rejects_non_requires():
+    with pytest.raises(TypeError):
         ledcube.App(name="t", requires=object())
-    assert any("M4" in str(w.message) for w in caught)
+
+
+def test_unknown_catalog_kwarg_rejected():
+    with pytest.raises(TypeError):
+        ledcube.App(name="t", bogus="x")
+
+
+def test_bad_players_rejected():
+    with pytest.raises((TypeError, ValueError)):
+        ledcube.App(name="t", players=(0, 3))
 
 
 def test_params_kwarg_does_not_warn():
