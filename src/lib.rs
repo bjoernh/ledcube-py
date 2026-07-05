@@ -4,11 +4,13 @@
 
 mod buffer;
 mod pyapp;
+mod pyparams;
 
 use pyo3::prelude::*;
 
 /// The extension module (`import ledcube._native`).
 #[pymodule]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    pyparams::register(m)?;
     pyapp::register(m)
 }

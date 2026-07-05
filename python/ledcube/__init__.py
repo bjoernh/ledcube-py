@@ -1,9 +1,9 @@
 """ledcube — the Python SDK for LED Cube 2.0.
 
-Decorator-first app model (ledcube-py-spec v1 §4.1). M1 walking skeleton:
-``App`` + ``@app.frame`` + ``f.pixels`` numpy composition on the fallback
-backend. Params, input, IMU, text, 3D drawing and the remote/local backends
-arrive in later milestones.
+Decorator-first app model (ledcube-py-spec v1 §4.1). M2 adds the params
+round-trip: a :class:`Params` subclass is introspected once at ``App(...)``
+construction into a runtime schema handed to cubekit's ``DynParams`` (§4.4, §7.1),
+so ``cubectl set`` / presets / persistence all work against a running Python app.
 
 Draw with **vectorized numpy** over ``f.pixels`` (shape ``(64, 384, 3)``,
 uint8). A per-pixel ``for y in range(64): for x in range(384)`` loop is ~100x
@@ -22,7 +22,7 @@ from . import _native
 # and the docs can point at it.
 Frame = _native.Frame
 
-__all__ = ["App", "Frame"]
+__all__ = ["App", "Frame", "Params", "param"]
 
 
 def _count_positional(fn: Callable[..., Any]) -> int:
@@ -44,6 +44,246 @@ def _count_positional(fn: Callable[..., Any]) -> int:
         elif p.kind == p.VAR_POSITIONAL:
             return 255
     return n
+
+
+# ── Params ──────────────────────────────────────────────────────────────────
+
+_MISSING = object()
+
+# The supported field types (ledcube-py-spec §4.4). ``str`` is the schema enum
+# and *requires* ``choices=``; the numeric kinds accept ``min``/``max``/``step``.
+_SUPPORTED_TYPES = ("int", "float", "bool", "str")
+
+
+class _ParamField:
+    """A parameter declaration produced by :func:`param`.
+
+    Held as the class attribute of a :class:`Params` subclass until
+    ``__init_subclass__`` introspects it into a runtime spec (§4.4).
+    """
+
+    __slots__ = (
+        "default",
+        "min",
+        "max",
+        "step",
+        "choices",
+        "group",
+        "shareable",
+        "read_only",
+    )
+
+    def __init__(
+        self,
+        default: Any,
+        min: Any,
+        max: Any,
+        step: Any,
+        choices: Any,
+        group: Any,
+        shareable: Any,
+        read_only: Any,
+    ) -> None:
+        self.default = default
+        self.min = min
+        self.max = max
+        self.step = step
+        self.choices = choices
+        self.group = group
+        self.shareable = shareable
+        self.read_only = read_only
+
+    def __repr__(self) -> str:  # pragma: no cover - debugging aid
+        return f"ledcube.param(default={self.default!r})"
+
+
+def param(
+    default: Any = _MISSING,
+    *,
+    min: Any = None,
+    max: Any = None,
+    step: Any = None,
+    choices: Any = None,
+    group: Optional[str] = None,
+    shareable: Optional[bool] = None,
+    read_only: Optional[bool] = None,
+) -> _ParamField:
+    """Declare one parameter field on a :class:`Params` subclass (§4.4).
+
+    ``default`` is required and typed by the field's annotation: ``int`` /
+    ``float`` accept ``min`` / ``max`` / ``step``; ``str`` is the schema enum and
+    requires ``choices=[...]``; ``bool`` takes none of those.
+    """
+    if default is _MISSING:
+        raise ValueError(
+            "ledcube.param() requires a default value as its first argument"
+        )
+    return _ParamField(default, min, max, step, choices, group, shareable, read_only)
+
+
+def _type_name(ann: Any) -> Optional[str]:
+    """The declared type's name, tolerating stringized annotations (PEP 563)."""
+    if isinstance(ann, str):
+        return ann
+    return getattr(ann, "__name__", None)
+
+
+def _build_spec(name: str, ann: Any, field: _ParamField) -> tuple:
+    """Introspect one annotated ``param(...)`` field into a wire spec tuple.
+
+    Returns ``(key, kind, default, min, max, step, choices, group, shareable,
+    read_only)`` where ``kind`` is ``"int"|"float"|"bool"|"enum"`` and the
+    numeric fields are already coerced to the kind's Python type. Raises
+    ``ValueError`` with a clear message on any bad declaration.
+    """
+    tname = _type_name(ann)
+    if tname not in _SUPPORTED_TYPES:
+        raise ValueError(
+            f"param {name!r}: unsupported type {ann!r}; declare it as "
+            f"int, float, bool, or str (with choices=[...])"
+        )
+
+    has_min = field.min is not None
+    has_max = field.max is not None
+
+    # ── choices are enum-only ────────────────────────────────────────────────
+    if tname != "str" and field.choices is not None:
+        raise ValueError(
+            f"param {name!r}: choices=[...] is only valid on a str (enum) "
+            f"parameter, not {tname}"
+        )
+    if tname in ("bool", "str") and (has_min or has_max or field.step is not None):
+        raise ValueError(
+            f"param {name!r}: min/max/step are only valid on int or float "
+            f"parameters, not {tname}"
+        )
+
+    shareable = bool(field.shareable) if field.shareable is not None else False
+    read_only = bool(field.read_only) if field.read_only is not None else False
+    group = field.group
+
+    if tname == "bool":
+        if not isinstance(field.default, bool):
+            raise ValueError(
+                f"param {name!r}: bool default must be True or False, "
+                f"not {field.default!r}"
+            )
+        return (name, "bool", field.default, None, None, None, None, group,
+                shareable, read_only)
+
+    if tname == "str":
+        choices = field.choices
+        if not choices:
+            raise ValueError(
+                f"param {name!r}: a str (enum) parameter requires a non-empty "
+                f"choices=[...] list"
+            )
+        if not isinstance(choices, (list, tuple)) or not all(
+            isinstance(c, str) for c in choices
+        ):
+            raise ValueError(
+                f"param {name!r}: choices must be a list of strings, got {choices!r}"
+            )
+        if not isinstance(field.default, str):
+            raise ValueError(
+                f"param {name!r}: enum default must be a string, not "
+                f"{field.default!r}"
+            )
+        if field.default not in choices:
+            raise ValueError(
+                f"param {name!r}: default {field.default!r} is not one of "
+                f"choices {list(choices)!r}"
+            )
+        return (name, "enum", field.default, None, None, None, list(choices),
+                group, shareable, read_only)
+
+    # ── numeric: int | float ─────────────────────────────────────────────────
+    if tname == "int":
+        cast: Callable[[Any], Any] = _as_int
+        kind = "int"
+    else:
+        cast = _as_float
+        kind = "float"
+
+    default = cast(name, "default", field.default)
+    minv = cast(name, "min", field.min) if has_min else None
+    maxv = cast(name, "max", field.max) if has_max else None
+    stepv = cast(name, "step", field.step) if field.step is not None else None
+    if minv is not None and maxv is not None and minv > maxv:
+        raise ValueError(
+            f"param {name!r}: min ({minv}) is greater than max ({maxv})"
+        )
+    return (name, kind, default, minv, maxv, stepv, None, group, shareable,
+            read_only)
+
+
+def _as_int(name: str, what: str, value: Any) -> int:
+    """Validate ``value`` is an int (not a bool) for parameter ``name``."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(
+            f"param {name!r}: {what} must be an int, not {value!r}"
+        )
+    return value
+
+
+def _as_float(name: str, what: str, value: Any) -> float:
+    """Validate/coerce ``value`` to a float for parameter ``name``."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(
+            f"param {name!r}: {what} must be a float, not {value!r}"
+        )
+    return float(value)
+
+
+class Params:
+    """Base class for a runtime-declared parameter set (ledcube-py-spec §4.4).
+
+    Subclass with a ``schema_version`` keyword and declare fields as annotated
+    :func:`param` assignments::
+
+        class MyParams(ledcube.Params, schema_version=1):
+            speed: float = ledcube.param(1.0, min=0.1, max=5.0)
+            palette: str = ledcube.param("warm", choices=["warm", "cool", "mono"])
+
+    The subclass is introspected **once**, at class-creation time, into
+    ``cls._specs`` (the wire spec list handed to cubekit's ``DynParams``). It is
+    never instantiated — it is a schema declaration, not a data object.
+    """
+
+    _specs: list = []
+    _schema_version: int = 0
+
+    def __init_subclass__(cls, *, schema_version: int, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        if isinstance(schema_version, bool) or not isinstance(schema_version, int):
+            raise ValueError("schema_version must be an int")
+        if schema_version < 0:
+            raise ValueError("schema_version must be non-negative")
+        cls._schema_version = schema_version
+
+        annotations = cls.__dict__.get("__annotations__", {})
+        specs = []
+        seen = set()
+        for name, ann in annotations.items():
+            if name not in cls.__dict__ or not isinstance(
+                cls.__dict__[name], _ParamField
+            ):
+                raise ValueError(
+                    f"param {name!r} has no default — declare it with "
+                    f"{name}: <type> = ledcube.param(...)"
+                )
+            specs.append(_build_spec(name, ann, cls.__dict__[name]))
+            seen.add(name)
+
+        # A `param(...)` assigned without a type annotation cannot be typed.
+        for name, value in cls.__dict__.items():
+            if isinstance(value, _ParamField) and name not in seen:
+                raise ValueError(
+                    f"param {name!r} needs a type annotation "
+                    f"({name}: <type> = ledcube.param(...))"
+                )
+
+        cls._specs = specs
 
 
 class App:
@@ -76,14 +316,27 @@ class App:
         self.category = category
         self.fps = float(fps)
 
-        # M1 accepts-and-ignores the params/requires/catalog surface (§9): the
-        # loop runs with an empty DynParams. M2 wires params round-trip.
-        if params is not None or requires is not None or catalog:
+        # M2 wires the params round-trip (§4.4). `requires`/catalog metadata are
+        # still accepted-and-ignored until M3 (§9).
+        if requires is not None or catalog:
             warnings.warn(
-                "ledcube M1: params/requires/catalog metadata are not wired yet "
-                "(NotImplemented) — they are ignored until M2/M3.",
+                "ledcube M2: requires/catalog metadata are not wired yet — they "
+                "are ignored until M3.",
                 stacklevel=2,
             )
+
+        self.params_cls = None
+        self._schema_version = 0
+        self._param_specs: list = []
+        if params is not None:
+            if not (isinstance(params, type) and issubclass(params, Params)):
+                raise TypeError(
+                    "params= must be a ledcube.Params subclass (see "
+                    "ledcube-py-spec §4.4), not " + repr(params)
+                )
+            self.params_cls = params
+            self._schema_version = params._schema_version
+            self._param_specs = list(params._specs)
 
         self._init: Optional[Callable[..., Any]] = None
         self._init_nargs = 0

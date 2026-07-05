@@ -78,11 +78,22 @@ def test_bad_category_rejected():
         ledcube.App(name="t", category="nonsense")
 
 
-def test_params_kwarg_warns_not_implemented():
+def test_requires_kwarg_warns_not_implemented():
+    # requires/catalog are still deferred (M3); params are wired in M2.
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        ledcube.App(name="t", params=object())
-    assert any("M1" in str(w.message) for w in caught)
+        ledcube.App(name="t", requires=object())
+    assert any("M2" in str(w.message) for w in caught)
+
+
+def test_params_kwarg_does_not_warn():
+    class P(ledcube.Params, schema_version=1):
+        x: int = ledcube.param(1)
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        ledcube.App(name="t", params=P)
+    assert not caught, [str(w.message) for w in caught]
 
 
 def test_lifecycle_hooks_register():

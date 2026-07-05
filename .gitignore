@@ -7,3 +7,5 @@ __pycache__/
 build/
 dist/
 *.egg-info/
+# Extracted cubectl / on-Pi tooling used by tests, not source.
+/.tools/

@@ -20,10 +20,11 @@ use numpy::{PyArray3, PyArrayMethods};
 
 use cubekit::app::Category;
 use cubekit::backend::fallback::FallbackBackend;
-use cubekit::params::DynParams;
+use cubekit::params::{DynParams, ParamSpec};
 use cubekit::{run_with_backend_seeded, App, AppInfo, Ctx, Frame};
 
 use crate::buffer::{self, STRIP_H, STRIP_W};
+use crate::pyparams::{PyCtx, PyFrameParams};
 
 /// A registered hook: the callable and the number of positional args it accepts
 /// (inspected once, on the Python side, at registration — ledcube-py-spec §4.1).
@@ -36,6 +37,10 @@ struct Pending {
     version: String,
     category: Category,
     fps: f32,
+    /// The runtime-declared parameter specs (§4.4). Empty when the app declares
+    /// no `params=`. Used to build `ctx.params`'s per-key kinds; the seed store is
+    /// built from a clone in `_run`.
+    specs: Vec<ParamSpec>,
     init: Option<Hook>,
     frame: Hook,
     on_pause: Option<Hook>,
@@ -68,12 +73,20 @@ pub struct PyFrame {
     /// Frame counter since `init` (starts at 0).
     #[pyo3(get)]
     frame_index: u64,
+    /// Frozen per-frame parameter snapshot (§4.2, §4.4): `f.params.speed`, typed
+    /// per the schema, read-only.
+    #[pyo3(get)]
+    params: Py<PyFrameParams>,
 }
 
 /// The cubekit app backed by Python callables.
 struct PyApp {
     pixels: Py<PyArray3<u8>>,
     state: Py<PyAny>,
+    /// The `ctx` handed to `init`, reused for the lifecycle hooks (§4.3). Bound to
+    /// the live [`cubekit::params::ParamStore`] so `ctx.params` reads/writes hit
+    /// the same store `cubectl` does.
+    ctx: Py<PyCtx>,
     frame: Hook,
     on_pause: Option<Hook>,
     on_resume: Option<Hook>,
@@ -82,6 +95,11 @@ struct PyApp {
     tap: Option<RefCell<File>>,
     /// `LEDCUBE_MAX_FRAMES` test hook: clean exit after this many frames.
     max_frames: Option<u64>,
+    /// App name — the persistence key for the max-frames clean-shutdown flush.
+    name: String,
+    /// The live parameter store, held so the max-frames exit path can persist the
+    /// current snapshot the same way the loop's teardown does.
+    store: std::sync::Arc<cubekit::params::ParamStore<DynParams>>,
 }
 
 impl PyApp {
@@ -90,6 +108,16 @@ impl PyApp {
         if let Some(tap) = &self.tap {
             let _ = tap.borrow_mut().flush();
         }
+    }
+
+    /// Persist the current parameter snapshot to the app's `config.toml`, exactly
+    /// as [`cubekit::app::run_with_backend_seeded`]'s teardown does. The
+    /// `LEDCUBE_MAX_FRAMES` test hook exits via `process::exit`, bypassing that
+    /// teardown, so it calls this first to make max-frames a faithful clean
+    /// shutdown for the persistence contract.
+    fn flush_params(&self) {
+        let path = cubekit::persistence::xdg_config_path(&self.name);
+        let _ = cubekit::persistence::save_params(&path, &self.store.snapshot().params);
     }
 }
 
@@ -111,12 +139,17 @@ fn call_truncated(py: Python<'_>, cb: &Py<PyAny>, nargs: u8, args: &[Bound<'_, P
 impl App for PyApp {
     type Params = DynParams;
 
-    fn init(_ctx: &mut Ctx<Self::Params>) -> anyhow::Result<Self> {
+    fn init(ctx_rust: &mut Ctx<Self::Params>) -> anyhow::Result<Self> {
         let pending = PENDING
             .lock()
             .expect("PENDING poisoned")
             .take()
             .ok_or_else(|| anyhow::anyhow!("ledcube: no app registered (internal error)"))?;
+
+        // The live parameter store (seeded from the specs ⊕ persisted config by
+        // `run_with_backend_seeded`); `ctx.params` and every frame snapshot read
+        // from it.
+        let store = std::sync::Arc::clone(ctx_rust.params());
 
         let tap = std::env::var_os("LEDCUBE_FRAME_TAP").and_then(|path| {
             match OpenOptions::new().create(true).append(true).open(&path) {
@@ -135,15 +168,21 @@ impl App for PyApp {
             // The persistent zero-copy shadow buffer (RGB888, row-major).
             let pixels = PyArray3::<u8>::zeros(py, [STRIP_H, STRIP_W, 3], false).unbind();
 
-            // init(ctx) -> state. ctx is None in M1 (Ctx unbound until M2).
+            // The ctx handed to init + the lifecycle hooks (§4.3): `ctx.params`
+            // over the live store, with per-key kinds from the specs.
+            let ctx_obj = PyCtx::build(py, store.clone(), &pending.specs).map_err(|e| {
+                e.print(py);
+                anyhow::anyhow!("ledcube: cannot build ctx")
+            })?;
+
+            // init(ctx) -> state.
             let state: Py<PyAny> = match &pending.init {
                 Some((cb, nargs)) => {
-                    let ctx = py.None().into_bound(py);
                     let n = (*nargs as usize).min(1);
                     let res = if n == 0 {
                         cb.bind(py).call0()
                     } else {
-                        cb.bind(py).call1((ctx,))
+                        cb.bind(py).call1((ctx_obj.bind(py),))
                     };
                     match res {
                         Ok(obj) => obj.unbind(),
@@ -159,12 +198,15 @@ impl App for PyApp {
             Ok(PyApp {
                 pixels,
                 state,
+                ctx: ctx_obj,
                 frame: pending.frame,
                 on_pause: pending.on_pause,
                 on_resume: pending.on_resume,
                 on_stop: pending.on_stop,
                 tap,
                 max_frames,
+                name: pending.name.clone(),
+                store,
             })
         })
     }
@@ -175,10 +217,24 @@ impl App for PyApp {
         let elapsed = f.elapsed().as_secs_f64();
         let frame_index = f.frame_index();
 
+        // Snapshot this frame's params out of the loop's already-applied store
+        // snapshot (the loop drains `cubectl`/preset writes before calling us, so
+        // a change delivered this iteration is visible here). Built without the
+        // GIL; wrapped into a Python object below.
+        let params_snapshot = PyFrameParams::from_dyn(f.params());
+
         // 1. Run the Python frame callback, then convert the shadow buffer into
         //    the strip (both need the GIL). A slow Python frame only slows this
         //    app — every other thread is pure Rust and never takes the GIL.
         Python::with_gil(|py| {
+            let params_obj = match Bound::new(py, params_snapshot) {
+                Ok(o) => o.unbind(),
+                Err(e) => {
+                    e.print(py);
+                    self.flush_tap();
+                    std::process::exit(1);
+                }
+            };
             let frame_obj = match Bound::new(
                 py,
                 PyFrame {
@@ -187,6 +243,7 @@ impl App for PyApp {
                     dt_raw,
                     elapsed,
                     frame_index,
+                    params: params_obj,
                 },
             ) {
                 Ok(o) => o,
@@ -230,7 +287,11 @@ impl App for PyApp {
             }
             if let Some(max) = self.max_frames {
                 if frame_index + 1 >= max {
-                    // Tap already flushed above; clean exit.
+                    // Tap already flushed above. `process::exit` runs no
+                    // destructors, so do what the loop teardown + `AdminServer`
+                    // drop would: persist params and remove the socket file.
+                    self.flush_params();
+                    let _ = std::fs::remove_file(cubekit::adminsock::socket_path(&self.name));
                     std::process::exit(0);
                 }
             }
@@ -240,7 +301,11 @@ impl App for PyApp {
     fn on_pause(&mut self, _ctx: &mut Ctx<Self::Params>, _causes: cubekit::runtime::PauseCauses) {
         if let Some((cb, nargs)) = &self.on_pause {
             Python::with_gil(|py| {
-                let args = [py.None().into_bound(py), self.state.bind(py).clone(), py.None().into_bound(py)];
+                let args = [
+                    self.ctx.bind(py).clone().into_any(),
+                    self.state.bind(py).clone(),
+                    py.None().into_bound(py),
+                ];
                 call_truncated(py, cb, *nargs, &args);
             });
         }
@@ -249,7 +314,10 @@ impl App for PyApp {
     fn on_resume(&mut self, _ctx: &mut Ctx<Self::Params>) {
         if let Some((cb, nargs)) = &self.on_resume {
             Python::with_gil(|py| {
-                let args = [py.None().into_bound(py), self.state.bind(py).clone()];
+                let args = [
+                    self.ctx.bind(py).clone().into_any(),
+                    self.state.bind(py).clone(),
+                ];
                 call_truncated(py, cb, *nargs, &args);
             });
         }
@@ -258,7 +326,10 @@ impl App for PyApp {
     fn on_stop(&mut self, _ctx: &mut Ctx<Self::Params>) {
         if let Some((cb, nargs)) = &self.on_stop {
             Python::with_gil(|py| {
-                let args = [py.None().into_bound(py), self.state.bind(py).clone()];
+                let args = [
+                    self.ctx.bind(py).clone().into_any(),
+                    self.state.bind(py).clone(),
+                ];
                 call_truncated(py, cb, *nargs, &args);
             });
         }
@@ -306,12 +377,24 @@ fn run(py: Python<'_>, app: &Bound<'_, PyAny>) -> PyResult<()> {
     let frame = read_hook(app, "_frame")?
         .ok_or_else(|| PyValueError::new_err("ledcube: an @app.frame hook is required"))?;
 
+    // The runtime-declared parameter schema (§4.4). Introspected on the Python
+    // side into `_param_specs` + `_schema_version`; here they become the
+    // `DynParams` seed that `run_with_backend_seeded` overlays persisted config
+    // onto. An app with no `params=` seeds the empty `DynParams::default()`.
+    let (specs, schema_version) = crate::pyparams::build_specs(app)?;
+    let seed = if specs.is_empty() {
+        DynParams::default()
+    } else {
+        DynParams::new(specs.clone(), schema_version)
+    };
+
     let pending = Pending {
         name,
         display_name,
         version,
         category,
         fps,
+        specs,
         init: read_hook(app, "_init")?,
         frame,
         on_pause: read_hook(app, "_on_pause")?,
@@ -337,7 +420,7 @@ fn run(py: Python<'_>, app: &Bound<'_, PyAny>) -> PyResult<()> {
     let result = py.allow_threads(|| {
         let backend = FallbackBackend::new(info.display_name)
             .map_err(|e| format!("ledcube: cannot open the fallback window: {e}"))?;
-        run_with_backend_seeded::<PyApp, _>(info, backend, DynParams::default())
+        run_with_backend_seeded::<PyApp, _>(info, backend, seed)
             .map_err(|e| format!("ledcube: {e}"))
     });
 
