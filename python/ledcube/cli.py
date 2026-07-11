@@ -9,8 +9,8 @@ Three verbs:
   is correct by the same construction as a Rust app's, §8.2).
 * ``package``      — build the app's ``.deb`` with ``dpkg-deb`` over a staged tree:
   a two-line launcher at ``/usr/libexec/cube/apps/<name>`` (what cubed execs) and
-  ``main.py`` + ``manifest.toml`` + ``schema.toml`` under
-  ``/usr/share/cube/apps/<name>/``. ``Depends: python3-ledcube``.
+  ``main.py`` + any sibling ``*.py`` modules next to it + ``manifest.toml`` +
+  ``schema.toml`` under ``/usr/share/cube/apps/<name>/``. ``Depends: python3-ledcube``.
 
 ``emit`` and ``package`` load the app object by importing ``main.py`` (its
 ``if __name__ == "__main__"`` guard means the import never starts the loop).
@@ -292,8 +292,16 @@ def _cmd_package(args) -> int:
         launcher.write_text(_LAUNCHER_TEMPLATE.format(name=name))
         launcher.chmod(0o755)
 
-        # main.py + emitted metadata under the app's share dir.
+        # main.py + emitted metadata under the app's share dir. Also stage every
+        # sibling module in the app's directory (flat *.py files next to main.py,
+        # e.g. a `geometry.py` / `physics.py` split) — _load_app() already puts
+        # that directory on sys.path so the app can import them, so the deb must
+        # carry them too or the shipped app ImportErrors at launch.
         shutil.copyfile(app_path, metadir / "main.py")
+        for sibling in sorted(app_path.parent.glob("*.py")):
+            if sibling == app_path:
+                continue
+            shutil.copyfile(sibling, metadir / sibling.name)
         (metadir / "manifest.toml").write_text(app.emit_manifest())
         (metadir / "schema.toml").write_text(app.emit_schema())
 
