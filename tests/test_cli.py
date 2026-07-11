@@ -127,3 +127,41 @@ def test_package_launcher_execs_python_main(tmp_path):
     launcher = (extract / "usr/libexec/cube/apps/pysnake").read_text()
     assert launcher.splitlines()[0] == "#!/bin/sh"
     assert "/usr/bin/python3 /usr/share/cube/apps/pysnake/main.py" in launcher
+
+
+@needs_dpkg
+def test_package_stages_sibling_modules(tmp_path):
+    """A multi-file app (main.py + sibling *.py modules it imports) must ship
+    every sibling module in the deb — _load_app() puts the app's directory on
+    sys.path precisely so main.py can `import helper`, so the packaged app must
+    carry `helper.py` too or it ImportErrors at launch on the cube."""
+    appdir = tmp_path / "multiapp"
+    appdir.mkdir()
+    (appdir / "helper.py").write_text("GREETING = 'hi'\n")
+    (appdir / "other.py").write_text("VALUE = 42\n")
+    (appdir / "main.py").write_text(
+        "import ledcube\n"
+        "from helper import GREETING\n"
+        "from other import VALUE\n"
+        "\n"
+        "app = ledcube.App(name='multiapp', category='game', fps=30)\n"
+        "\n"
+        "@app.frame\n"
+        "def _f(f):\n"
+        "    pass\n"
+    )
+
+    out = tmp_path / "out"
+    assert cli.main(["package", "--app", str(appdir / "main.py"), "--out", str(out)]) == 0
+    deb = out / "cube-app-multiapp_0.0.0_all.deb"
+    assert deb.is_file()
+
+    contents = subprocess.run(
+        ["dpkg-deb", "-c", str(deb)], capture_output=True, text=True, check=True
+    ).stdout
+    for path in (
+        "./usr/share/cube/apps/multiapp/main.py",
+        "./usr/share/cube/apps/multiapp/helper.py",
+        "./usr/share/cube/apps/multiapp/other.py",
+    ):
+        assert path in contents, f"{path} missing from deb\n{contents}"
