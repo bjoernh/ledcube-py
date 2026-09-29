@@ -1,13 +1,12 @@
-"""bsod — the Win98 blue screen on all six faces, in Python.
+"""bsod — a blue-screen-style panic screen on all six faces, in Python.
 
-A faithful port of the shipped ``cube98`` BSOD app
-(``LEDCube-App-BSOD/src/lib.rs``): every face shows the panel — an inverse-video
-centred "Windows" header (a filled bar under blue header text), the multi-line
-panic body, a live uptime line, and a blinking "to reboot" cursor.
+Every face shows the panel — an inverse-video centred header (a filled bar under
+blue header text), the multi-line panic body, a live uptime line, and a blinking
+"to reboot" cursor.
 
 The header bar is painted into the RGB888 shadow buffer (the base layer); the
 glyphs go through ``f.text`` (the queued Rust-side text layer), so they land on
-top of the bar — the inverse-video look, for free (ledcube-py-spec §6#3).
+top of the bar — the inverse-video look, for free.
 """
 
 import ledcube

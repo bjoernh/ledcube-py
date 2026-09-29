@@ -89,7 +89,7 @@ if __name__ == "__main__":
 _README_TEMPLATE = """\
 # {display_name}
 
-A Cube 2.0 app authored with [ledcube](https://git.64b.de/LEDCube/ledcube-py)
+A Cube 2.0 app authored with [ledcube](https://github.com/bjoernh/ledcube-py)
 (the Python SDK).
 
 ## Develop
