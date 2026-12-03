@@ -317,8 +317,9 @@ dependencies = [
 
 [[package]]
 name = "cube-config"
-version = "0.1.0"
-source = "git+https://git.64b.de/LEDCube/cube?rev=bc7f5f7d37e24d53d3c2d3d46426bc7a6916ebea#bc7f5f7d37e24d53d3c2d3d46426bc7a6916ebea"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6d34c2d975b8c3690089c763c4d5b55c5a1248d5361ef0c86c9e39ef2202b4e1"
 dependencies = [
  "arc-swap",
  "cube-proto",
@@ -333,8 +334,9 @@ dependencies = [
 
 [[package]]
 name = "cube-presets"
-version = "0.1.0"
-source = "git+https://git.64b.de/LEDCube/cube?rev=bc7f5f7d37e24d53d3c2d3d46426bc7a6916ebea#bc7f5f7d37e24d53d3c2d3d46426bc7a6916ebea"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1b13602bd47f5cfe80ffe200af5a3ad4469e81caabbf9b514c1cbf21386f5af8"
 dependencies = [
  "chrono",
  "cube-config",
@@ -349,7 +351,8 @@ dependencies = [
 [[package]]
 name = "cube-proto"
 version = "0.2.0"
-source = "git+https://git.64b.de/LEDCube/cube?rev=bc7f5f7d37e24d53d3c2d3d46426bc7a6916ebea#bc7f5f7d37e24d53d3c2d3d46426bc7a6916ebea"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2f9220448c3d6458a3d4a519008d16a74c607c23ca227c4c9e601947cb95e0c5"
 dependencies = [
  "base64",
  "serde",
@@ -359,8 +362,9 @@ dependencies = [
 
 [[package]]
 name = "cubekit"
-version = "0.4.0"
-source = "git+https://git.64b.de/LEDCube/cubekit?rev=2ca1a50a3528763a5a08fd8e6bb5e791704004aa#2ca1a50a3528763a5a08fd8e6bb5e791704004aa"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1b2b1ae7f2f554fd187be0069794df9580ed8d4c1523f1d308acaa02d1781a67"
 dependencies = [
  "anyhow",
  "arc-swap",
@@ -391,8 +395,9 @@ dependencies = [
 
 [[package]]
 name = "cubekit-macros"
-version = "0.1.0"
-source = "git+https://git.64b.de/LEDCube/cubekit?rev=2ca1a50a3528763a5a08fd8e6bb5e791704004aa#2ca1a50a3528763a5a08fd8e6bb5e791704004aa"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8b0f001ae550e7d204fc59d2d4b22dfba76728e79309e8e26bfa2c0b40d7183b"
 dependencies = [
  "proc-macro2",
  "quote",
