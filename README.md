@@ -1,27 +1,26 @@
 # ledcube-py
 
 The **Python SDK for LED Cube 2.0** — go from idea to pixels in minutes. A thin
-PyO3 binding over the [cubekit](https://git.64b.de/LEDCube/cubekit) runtime:
+PyO3 binding over the [cubekit](https://github.com/bjoernh/cubekit) runtime:
 Rust owns the loop, backends, pacing and the present path; Python supplies
 callbacks and vectorized numpy frame composition.
 
-> **Status: M3 — the real cube.** `App` + params round-trip + the full v1 frame
-> surface (input, IMU, text, batched 3D drawing, toasts), `ctx` blob persistence
-> + `set_fps`, and the `topo` / `noise` / `Rng` / `FaceGrid` / `StepAccumulator`
-> re-exports, on the fallback **and** `remote` backends. The `local` backend +
-> packaging land in M4. See `docs/src/reference/ledcube-py-spec-v1.md` in the
-> meta-repo.
+> **Status:** `App` + params round-trip + the full v1 frame surface (input, IMU,
+> text, batched 3D drawing, toasts), `ctx` blob persistence + `set_fps`, and the
+> `topo` / `noise` / `Rng` / `FaceGrid` / `StepAccumulator` re-exports, on the
+> fallback, `remote` and on-cube `local` backends. `python3-ledcube` is published
+> in the LED Cube apt repository (arm64).
 
 ## Three backends, one `main.py`
 
 cubekit's backend selection comes along for free — the same `main.py` runs in
-all three places (`fallback` + `remote` are wired now; `local` in M4):
+all three places:
 
 | Where it runs | Backend | What you need |
 |---|---|---|
-| Laptop, no cube | `fallback` (winit window) | `pip install ledcube` |
+| Laptop, no cube | `fallback` (winit window) | build the extension from source (below) |
 | Laptop, rendering on the real cube over LAN | `remote` | `CUBE_HOST=<admin-sock> CUBE_FRAME_HOST=<host:port> python main.py` |
-| On the Pi, supervised by `cubed` | `local` *(M4)* | the `.deb` |
+| On the Pi, supervised by `cubed` | `local` | `sudo apt install python3-ledcube` (see below) |
 
 ## Quickstart (from a checkout)
 
@@ -149,7 +148,7 @@ These are wired into the present path for automated tests and debugging:
 cargo test                         # Rust unit tests (buffer conversion, crc32)
 cargo clippy                       # lints (kept clean)
 maturin develop --release          # build the extension into the active venv
-pytest                             # Python API + M3 surface tests + xvfb runs
+pytest                             # Python API + surface tests + xvfb runs
 ```
 
 Two flagship examples ship as faithful ports of real apps:
@@ -161,3 +160,21 @@ with `python examples/<name>.py` (a dev window opens).
 by default); the wheel/deb build turns it on via `pyproject`'s
 `[tool.maturin] features`. Point PyO3 at a specific interpreter with
 `PYO3_PYTHON=/path/to/python` if needed.
+
+## Installing on the cube
+
+`python3-ledcube` is published in the LED Cube apt repository (arm64):
+
+```sh
+sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsSL https://apt.64b.de/matrixserver.gpg | sudo gpg --dearmor -o /etc/apt/keyrings/apt-64b.gpg
+echo "deb [signed-by=/etc/apt/keyrings/apt-64b.gpg] https://apt.64b.de stable main" \
+  | sudo tee /etc/apt/sources.list.d/led-cube.list
+sudo apt update && sudo apt install python3-ledcube
+```
+
+## Repository and license
+
+The canonical repository is hosted on Forgejo (`git.64b.de`); the GitHub repository
+<https://github.com/bjoernh/ledcube-py> mirrors `main` and tags. Licensed under the
+[MIT License](LICENSE).

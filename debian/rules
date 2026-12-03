@@ -22,7 +22,7 @@ endif
 # Keep cargo state inside the build tree unless the container already points
 # CARGO_HOME at its persistent cache mount (build.sh does).
 export CARGO_HOME ?= $(CURDIR)/debian/cargo
-# The aarch64 cross linker (the cube-system build image provides this toolchain).
+# The aarch64 cross linker (provided by the gcc-aarch64-linux-gnu cross toolchain).
 export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER ?= aarch64-linux-gnu-gcc
 # abi3-py311: the extension needs no target libpython, so cross works from the
 # known minimum ABI version — no foreign interpreter probe.

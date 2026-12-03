@@ -37,12 +37,11 @@ on-cube = ["local"]
 pyo3 = { version = "0.23", features = ["abi3-py311"] }
 numpy = "0.23"
 # Keep the embedded-graphics + glam majors in lockstep with cubekit's (Rgb565 and
-# glam::Vec3 cross the crate boundary), and pin cubekit by rev like any Rust app
-# (ledcube-py-spec §3).
+# glam::Vec3 cross the crate boundary).
 embedded-graphics = "0.8"
 glam = "0.30"
 anyhow = "1"
-# `fallback` (dev window) + `remote` (M3: CUBE_HOST/CUBE_FRAME_HOST render on a
-# real cube over LAN, ledcube-py-spec §1). `local` is added only in the aarch64
-# deb build (§8.1), so it is deliberately absent here.
-cubekit = { git = "https://git.64b.de/LEDCube/cubekit", rev = "2ca1a50a3528763a5a08fd8e6bb5e791704004aa", default-features = false }
+# `fallback` (dev window) + `remote` (CUBE_HOST/CUBE_FRAME_HOST render on a real
+# cube over LAN). `local` is added only in the aarch64 deb build, so it is
+# deliberately absent here.
+cubekit = { version = "0.5", default-features = false }

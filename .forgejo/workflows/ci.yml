@@ -1,0 +1,73 @@
+# ledcube-py CI — build the PyO3 extension, import it, run the tests on every PR
+# (and on manual dispatch).
+#
+# Forgejo (git.64b.de) runs this file; GitHub mirrors the repo and runs
+# .github/workflows/ci.yml. (Without a .forgejo/workflows directory Forgejo
+# would fall back to the GitHub workflow, whose hosted runner it doesn't have.)
+# All Rust dependencies, including cubekit and the cube-proto wire crates, come
+# from crates.io, so no credentials are needed.
+#
+# CACHING (shared across LEDCube repos): the self-hosted runner persists a
+# cache tree under $HOME/.cache/ledcube-ci, bind-mounted into the build
+# container (shared cargo/rustup homes, per-repo target dir, apt archives).
+name: ci
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test:
+    runs-on: agent-docker-runner
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build, import & test (maturin + pytest + cargo)
+        run: |
+          set -eu
+          CACHE="$HOME/.cache/ledcube-ci"
+          REPO="$(basename "$GITHUB_REPOSITORY")"
+          mkdir -p "$CACHE/cargo" "$CACHE/rustup" \
+                   "$CACHE/target/$REPO" "$CACHE/apt/bookworm/lists" \
+                   "$CACHE/apt/bookworm/archives/partial"
+          docker run --rm \
+            -e CARGO_HOME=/cargo \
+            -e RUSTUP_HOME=/rustup \
+            -e RUSTUP_TOOLCHAIN=stable \
+            -e CARGO_TARGET_DIR=/target \
+            -e DEBIAN_FRONTEND=noninteractive \
+            -v "$CACHE/cargo:/cargo" \
+            -v "$CACHE/rustup:/rustup" \
+            -v "$CACHE/target/$REPO:/target" \
+            -v "$CACHE/apt/bookworm/archives:/var/cache/apt/archives" \
+            -v "$CACHE/apt/bookworm/lists:/var/lib/apt/lists" \
+            -v "$PWD:/src:ro" \
+            rust:1-bookworm \
+            bash -ceu '
+              printf "%s\n" "APT::Keep-Downloaded-Packages \"true\";" \
+                > /etc/apt/apt.conf.d/99keep-cache
+              apt-get update -qq
+              apt-get install -y -qq \
+                pkg-config libudev-dev libevdev-dev libdrm-dev \
+                libasound2-dev python3-venv python3-dev >/dev/null
+              # The shared /rustup cache has no default toolchain, and unlike
+              # cubekit this repo has no rust-toolchain.toml, so name it
+              # explicitly (RUSTUP_TOOLCHAIN above) and make sure it is there.
+              # --no-self-update: rustup lives in the image, not in the shared
+              # CARGO_HOME, and its self-update check would fail on that.
+              rustup toolchain install stable --profile minimal --no-self-update
+              rustc -V
+              # maturin develop writes into the source tree; work on a copy.
+              cp -r /src /w && cd /w
+              python3 -m venv .venv && . .venv/bin/activate
+              pip install -q maturin numpy pytest
+              maturin develop --locked
+              python -c "import ledcube; print(ledcube.__file__)"
+              python -m pytest -q
+              cargo test --locked
+            '
