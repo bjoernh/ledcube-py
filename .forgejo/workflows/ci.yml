@@ -58,7 +58,9 @@ jobs:
               # The shared /rustup cache has no default toolchain, and unlike
               # cubekit this repo has no rust-toolchain.toml, so name it
               # explicitly (RUSTUP_TOOLCHAIN above) and make sure it is there.
-              rustup toolchain install stable --profile minimal
+              # --no-self-update: rustup lives in the image, not in the shared
+              # CARGO_HOME, and its self-update check would fail on that.
+              rustup toolchain install stable --profile minimal --no-self-update
               rustc -V
               # maturin develop writes into the source tree; work on a copy.
               cp -r /src /w && cd /w
