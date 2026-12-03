@@ -1,6 +1,6 @@
 [package]
 name = "ledcube"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 license = "MIT"
 description = "Python SDK for LED Cube 2.0 — a PyO3 binding over the cubekit runtime."
