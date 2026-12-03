@@ -1,3 +1,12 @@
+ledcube (0.1.1) trixie; urgency=medium
+
+  * Rebuilt against cubekit 0.5 from crates.io (was a cubekit git pin); the wire
+    crates now come from crates.io as well. No Python API change.
+  * Prepared for the public release: MIT LICENSE shipped with the wheel,
+    generated app READMEs point at the public ledcube-py repository.
+
+ -- Björn Hauffe <oss@64b.de>  Thu, 03 Dec 2026 15:30:00 +0100
+
 ledcube (0.1.0) trixie; urgency=medium
 
   * Initial packaging of ledcube-py, the Python SDK for LED Cube 2.0 (M4,
